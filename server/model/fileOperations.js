@@ -6,6 +6,7 @@ const { eventBus } = require("./eventBus"); // 事件总线
 
 // 原生模块
 const fs = require("fs");
+const { pipeline } = require("stream");
 const path = require('path')
 
 // 第三方模块
@@ -92,8 +93,15 @@ const downloadImage = function (imgUrl, saveUrl) {
     responseType: "stream",
   })
     .then(function (response) {
-      response.data.pipe(fs.createWriteStream(saveUrl));
-      logger.info("图片下载成功: " + imgUrl);
+      // pipeline 会转发下载流或写入流的错误，避免未处理的 'error' 事件导致进程崩溃
+      pipeline(response.data, fs.createWriteStream(saveUrl), (err) => {
+        if (err) {
+          logger.error("图片下载失败 " + err);
+          eventBus.emit("on-error", "downloadImage");
+          return;
+        }
+        logger.info("图片下载成功: " + imgUrl);
+      });
     })
     .catch((err) => {
       console.log(err);
@@ -105,24 +113,27 @@ const downloadImage = function (imgUrl, saveUrl) {
 // 同步下载图片
 function downloadImageSync(imgUrl, saveUrl) {
   return new Promise((resolve, reject) => {
-    var writeStream = fs.createWriteStream(saveUrl);
     axios({
       method: "get",
       url: imgUrl,
       responseType: "stream",
-    }).then(function (response) {
-      response.data.pipe(writeStream);
-    });
-    writeStream.on("error", (err) => {
-      logger.error("图片下载失败 " + err);
-      eventBus.emit("on-error", "downloadImageSync");
-      reject(err);
-    });
-    writeStream.on("finish", () => {
-      logger.info("图片下载成功: " + imgUrl);
-      writeStream.end();
-      resolve(true);
-    });
+    })
+      .then(function (response) {
+        pipeline(response.data, fs.createWriteStream(saveUrl), (err) => {
+          if (err) {
+            logger.error("图片下载失败 " + err);
+            eventBus.emit("on-error", "downloadImageSync");
+            return reject(err);
+          }
+          logger.info("图片下载成功: " + imgUrl);
+          resolve(true);
+        });
+      })
+      .catch((err) => {
+        logger.error("图片下载失败 " + err);
+        eventBus.emit("on-error", "downloadImageSync");
+        reject(err);
+      });
   });
 }
 
